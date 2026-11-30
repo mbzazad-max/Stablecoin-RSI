@@ -118,3 +118,89 @@
   new MutationObserver(function (ms) { ms.forEach(function (m) { if (m.type === 'characterData') fix(m.target); else m.addedNodes.forEach(fix); }); })
     .observe(document.body, { childList: true, subtree: true, characterData: true });
 })();
+
+/* Event day caution (owner, 30 Nov 2026). Backtest 2019-2026 (project doc "Stablecoin Clock FOMC CPI Test"): FOMC and US CPI
+   days do NOT time RSI(7) turns of USDT.D + USDC.D (turns near events = chance), but dominance moves more on those days
+   (daily 1.87% vs 1.43%; the 4H release bar 2.3x normal on CPI, 1.5x on FOMC) and an RSI <=30 extreme set within 2 days of
+   an event led BTC lower only 55% of the time (n 11) vs 73% otherwise. So: a strip with the next events, and a caution pill
+   on the 4H, 8H and 1D cards from 24 h before a release until the end of the next UTC day. The page's own logic is unchanged.
+   Dates: FOMC decision days (14:00 ET) from federalreserve.gov, 2027 as revised 12 Nov 2026 (no decision on 27 Oct 2027,
+   December meeting moved to 16-17 Nov); CPI (08:30 ET) from the BLS release schedule. Extend the lists for 2028. */
+(function () {
+  'use strict';
+  var FOMC = ['2026-12-09', '2027-01-27', '2027-03-17', '2027-04-28', '2027-06-09', '2027-07-28', '2027-09-15', '2027-11-17'];
+  var CPI = ['2026-12-10', '2027-01-13', '2027-02-11', '2027-03-10', '2027-04-13', '2027-05-12', '2027-06-10', '2027-07-14',
+    '2027-08-11', '2027-09-14', '2027-10-14', '2027-11-10', '2027-12-10'];
+  var H = 3600e3;
+  // US daylight saving: second Sunday of March to first Sunday of November.
+  function nthSunday(y, m, n) { var d = new Date(Date.UTC(y, m, 1)); return 1 + ((7 - d.getUTCDay()) % 7) + 7 * (n - 1); }
+  function etToUtc(day, hh, mm) {
+    var p = day.split('-').map(Number), y = p[0], m = p[1] - 1, d = p[2];
+    var dst = (m > 2 && m < 10) || (m === 2 && d >= nthSunday(y, 2, 2)) || (m === 10 && d < nthSunday(y, 10, 1));
+    return Date.UTC(y, m, d, hh + (dst ? 4 : 5), mm);
+  }
+  var EV = FOMC.map(function (d) { return { kind: 'FOMC', name: 'FOMC decision', t: etToUtc(d, 14, 0) }; })
+    .concat(CPI.map(function (d) { return { kind: 'CPI', name: 'US CPI', t: etToUtc(d, 8, 30) }; }))
+    .sort(function (a, b) { return a.t - b.t; });
+  // caution window: 24 h before the release until the end of the next UTC day (the first daily close after the event day)
+  EV.forEach(function (e) { var d = new Date(e.t); e.from = e.t - 24 * H; e.to = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 2); });
+  var MOVE = { CPI: 'on CPI the 4H release bar has moved 2.3x a normal bar', FOMC: 'on FOMC the 4H release bar has moved 1.5x a normal bar' };
+
+  var st = document.createElement('style');
+  st.textContent = '.ev-strip{margin:0 0 8px;font-size:13px}.ev-strip.quiet{background:none;color:var(--muted);padding:0 2px}' +
+    '.ev-strip details summary{cursor:pointer}.ev-strip p{margin:6px 0 0;line-height:1.45}.ev-pill{cursor:help}';
+  document.head.appendChild(st);
+  var strip = document.createElement('div'); strip.id = 'evStrip';
+  var fresh = document.getElementById('fresh'), anchor = fresh || document.getElementById('rfBanner');
+  if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(strip, anchor.nextSibling);
+
+  var when = function (t) { return new Date(t).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+  function rel(ms) {
+    var h = Math.abs(ms) / H, s = h < 1 ? Math.round(h * 60) + ' min' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' days';
+    return ms > 0 ? 'in ' + s : s + ' ago';
+  }
+  var active = [];
+  function update() {
+    var now = Date.now();
+    active = EV.filter(function (e) { return now >= e.from && now < e.to; });
+    var next = EV.filter(function (e) { return e.t > now; }).slice(0, 2);
+    var why = '<p>Backtest 2019-2026: FOMC and CPI days do not time the RSI(7) turns (turns near events happen at chance rate), ' +
+      'so the forecast dates are unchanged. But dominance moves more on those days (median daily move 1.87% vs 1.43%; the 4H bar that ' +
+      'holds the release moves 2.3x normal on CPI, 1.5x on FOMC), with no up or down bias. An RSI extreme set inside this window is ' +
+      'noise-prone, especially a new <=30 (greed) reading: within 2 days of an event BTC fell afterwards 55% of the time vs 73% otherwise ' +
+      '(small sample). Wait for the next close after the release (4H) or the day after (1D) before trusting a new 70 / 30 read.</p>';
+    if (active.length) {
+      strip.className = 'rf-banner ev-strip';
+      strip.innerHTML = '<details><summary><b>Event window:</b> ' + active.map(function (e) {
+        return e.name + ' ' + when(e.t) + ' (' + rel(e.t - now) + ')';
+      }).join(' · ') + ' · new 4H / 1D RSI extremes need one more close</summary>' + why + '</details>';
+    } else if (next.length) {
+      strip.className = 'ev-strip quiet';
+      strip.innerHTML = '<details><summary>Next macro events: ' + next.map(function (e) {
+        return e.name + ' ' + when(e.t) + ' (' + rel(e.t - now) + ')';
+      }).join(' · ') + '</summary>' + why + '</details>';
+    } else { strip.className = 'ev-strip quiet'; strip.textContent = 'Event calendar ends ' + when(EV[EV.length - 1].t) + ': extend the dates in cloud.js.'; }
+    pills();
+  }
+  function pills() {
+    var cards = document.querySelectorAll('#cards .card');
+    for (var i = 0; i < cards.length; i++) {
+      var head = cards[i].querySelector('.card-head'), h3 = head && head.querySelector('h3');
+      var old = cards[i].querySelector('.ev-pill');
+      var on = active.length && h3 && /^(4 hour|8 hour|Daily)\b/.test(h3.textContent);
+      if (!on) { if (old) old.remove(); continue; }
+      var txt = 'Event: ' + active.map(function (e) { return e.kind; }).join(' + ');
+      if (old && old.textContent === txt) continue;
+      if (old) old.remove();
+      var s = document.createElement('span'); s.className = 'rf-pill warn ev-pill'; s.textContent = txt;
+      s.title = active.map(function (e) { return e.name + ' ' + when(e.t) + ': ' + MOVE[e.kind]; }).join('\n') +
+        '.\nAn RSI 70 / 30 set now is noise-prone (especially <=30): wait for the next close after the release before trusting it.';
+      var box = head.querySelector(':scope > span');
+      if (box) box.insertBefore(s, box.firstChild); else head.appendChild(s);
+    }
+  }
+  var cardsEl = document.getElementById('cards');
+  if (cardsEl) new MutationObserver(function () { pills(); }).observe(cardsEl, { childList: true });
+  update();
+  setInterval(update, 5 * 60e3);
+})();

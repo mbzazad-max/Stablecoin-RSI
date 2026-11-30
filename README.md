@@ -49,3 +49,7 @@ behaviour, not financial advice.
 ## USDT.D only view (20 Nov 2026)
 
 Owner's request. A switch at the top: "USDT.D + USDC.D" (the original page) or "USDT.D only" (`?view=usdt`). `build/usdt_view.js` writes `public/snapshot_usdt.json` = the same documents with USDC.D set to 0 on the USDT.D candle times, so the unchanged page runs every card (RSI(7) swings, BTC level, divergences, weekly forecast) on USDT.D alone over its full history; `shim.js` loads it in that view and `cloud.js` relabels "USDT.D + USDC.D" to "USDT.D" on screen. Study figures quoted in the page text were measured on the sum. The view has its own forecast history (`SNAP=public/snapshot_usdt.json node build/log.js`), from 20 Nov 2026. Page file unchanged.
+
+## Event day caution (30 Nov 2026)
+
+Owner's request, from the backtest in the Trading project doc "Stablecoin Clock FOMC CPI Test". `cloud.js` adds a line under the freshness strip with the next FOMC decision and US CPI release (in your time), and from 24 h before a release until the end of the next UTC day it turns amber ("Event window") and puts an "Event: FOMC / CPI" pill on the 4H, 8H and 1D cards. Reason: those events do not time the RSI(7) turns, but dominance moves about 1.3x more on the day (4H release bar 2.3x on CPI, 1.5x on FOMC), so a new 70 / 30 read set then needs one more close. Dates are listed in `cloud.js` (FOMC from federalreserve.gov, 2027 as revised 12 Nov 2026; CPI from the BLS schedule) through Dec 2027; the line says when they need extending. Page file unchanged.

@@ -1,7 +1,7 @@
 {
- "generated": "2026-12-01 23:18 UTC",
- "checked_at": 1796167109,
- "input_hash": "b554f5b01f0f6e55d96b51ab79efa2f006c8616f5ac4845a08dc1d0b70c9a58d",
+ "generated": "2026-12-02 00:18 UTC",
+ "checked_at": 1796170737,
+ "input_hash": "56052c851e0c62df19dc975f90a8fa836b69131b1d4a1d957e584b6cf4b447e9",
  "series": [
   {
    "id": "binance/BTCUSDT/1D",
@@ -69,10 +69,10 @@
    "symbol": "USDC.D",
    "tf": "4H",
    "period_s": 14400,
-   "last_open": 1796140800,
-   "last_close": 1796155200,
-   "fetched_at": 1796166950,
-   "rows": 2009,
+   "last_open": 1796155200,
+   "last_close": 1796169600,
+   "fetched_at": 1796170609,
+   "rows": 2010,
    "frozen": false
   },
   {
@@ -93,10 +93,10 @@
    "symbol": "USDT.D",
    "tf": "4H",
    "period_s": 14400,
-   "last_open": 1796140800,
-   "last_close": 1796155200,
-   "fetched_at": 1796166939,
-   "rows": 6395,
+   "last_open": 1796155200,
+   "last_close": 1796169600,
+   "fetched_at": 1796170599,
+   "rows": 6396,
    "frozen": false
   }
  ],

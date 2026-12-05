@@ -204,3 +204,182 @@
   update();
   setInterval(update, 5 * 60e3);
 })();
+
+/* Momentum structure (owner, 5 Dec 2026): on every card (4H, 8H, 1D, 3D, 1W) a box reads the RSI(7) swing structure of
+   USDT.D (+ USDC.D) and of BTCUSD: higher highs / higher lows = momentum up, lower highs / lower lows = down; RSI closing
+   past the last swing high (low) after the opposite structure = "turning". A swing high (low) is an RSI(7) close higher
+   (lower) than the 2 closes on each side, 3 on the weekly. Closed candles only, the same snapshot and series rules as the
+   page (8H and 3D built from 4H and 1D, USDT.D + USDC.D summed on shared times). Each swing is used only from the candle
+   that confirms it, so the past record under each reading has no look-ahead. The page file itself is unchanged. */
+(function () {
+  'use strict';
+  var usdt = /[?&]view=usdt\b/.test(location.search);
+  var TF = { '4h': { sec: 14400, short: '4H', label: '4 hour' }, '8h': { sec: 28800, short: '8H', label: '8 hour', from: '4h' },
+    '1d': { sec: 86400, short: '1D', label: 'Daily' }, '3d': { sec: 259200, short: '3D', label: '3 day', from: '1d' },
+    '1w': { sec: 604800, short: '1W', label: 'Weekly' } };
+  var SW = { '4h': 2, '8h': 2, '1d': 2, '3d': 2, '1w': 3 }; // closes on each side of a swing
+  var H1 = 3, H2 = 6; // past-record horizons, in candles of the card's timeframe
+  var NAME = { U: usdt ? 'USDT.D' : 'USDT.D + USDC.D', B: 'BTCUSD' };
+  var P = 7;
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var fd = function (t, tf) { var d = new Date(t * 1000); return tf === '4h' || tf === '8h' ? d.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }); };
+  var st = document.createElement('style');
+  st.textContent = '.mom{border:1.5px solid var(--acc);border-radius:9px;padding:10px 12px;display:grid;gap:7px;min-width:0}' +
+    '.mom-h{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}.mom-cap{font-size:11.5px;letter-spacing:.06em;color:var(--muted);text-transform:uppercase}' +
+    '.mom-b{font-size:12.5px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap}.mom-b.up{background:var(--up-bg);color:var(--up)}.mom-b.dn{background:var(--dn-bg);color:var(--dn)}.mom-b.wk{background:var(--soft);color:var(--muted)}.mom-b.sm{font-size:11px;padding:1px 8px}' +
+    '.mom-r{display:grid;grid-template-columns:5.4rem minmax(0,1fr) auto;gap:6px;font-size:12.5px;align-items:baseline}.mom-r>span:first-child{color:var(--muted)}' +
+    '.mom-v{font-family:var(--mono);font-size:12px}.mom-v i{font-style:normal;color:var(--muted);font-size:11px}' +
+    '.mom-r b{font-family:var(--mono);font-size:11.5px;padding:1px 6px;border-radius:5px}.mom-r b.u{background:var(--up-bg);color:var(--up)}.mom-r b.d{background:var(--dn-bg);color:var(--dn)}' +
+    '.mom p{margin:0;font-size:12.5px}.mom .mom-rec{color:var(--muted);font-size:12px}.mom-btc{border-top:1px solid var(--line);padding-top:7px;display:grid;gap:6px}' +
+    '.mom-btc .mom-h{justify-content:flex-start}.mom details{font-size:12px;color:var(--muted)}.mom summary{cursor:pointer}';
+  document.head.appendChild(st);
+
+  function rsi(c) {
+    var out = new Array(c.length).fill(null); if (c.length <= P) return out;
+    var g = 0, l = 0, i, d;
+    for (i = 1; i <= P; i++) { d = c[i] - c[i - 1]; g += Math.max(d, 0); l += Math.max(-d, 0); }
+    g /= P; l /= P; out[P] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+    for (i = P + 1; i < c.length; i++) { d = c[i] - c[i - 1]; g = (g * (P - 1) + Math.max(d, 0)) / P; l = (l * (P - 1) + Math.max(-d, 0)) / P; out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); }
+    return out;
+  }
+  function align(a, b) { var m = new Map(); b.t.forEach(function (t, i) { m.set(t, b.c[i]); }); var t = [], x = [], y = []; a.t.forEach(function (tt, i) { var v = m.get(tt); if (v != null && isFinite(v) && isFinite(a.c[i])) { t.push(tt); x.push(a.c[i]); y.push(v); } }); return { t: t, a: x, b: y }; }
+  function derive(s, sec) { if (!s) return null; var t = [], c = [], cur = null; for (var i = 0; i < s.t.length; i++) { var k = Math.floor(s.t[i] / sec); if (k !== cur) { cur = k; t.push(k * sec); c.push(s.c[i]); } else c[c.length - 1] = s.c[i]; } return { t: t, c: c, at: s.at }; }
+  function closedOnly(s, tf) { if (!s) return null; var n = s.t.length; if (!n) return s; var asOf = s.at || Date.now() / 1000; return s.t[n - 1] + TF[tf].sec > asOf ? { t: s.t.slice(0, -1), c: s.c.slice(0, -1), at: s.at } : s; }
+  function load(docs) {
+    var RAW = {};
+    ['T', 'C', 'B'].forEach(function (k) { ['4h', '1d', '1w'].forEach(function (tf) {
+      var id = k + '_' + tf, t = [], c = [], at = null, i = 0;
+      while (docs['snap/' + id + '-' + i]) { var d = docs['snap/' + id + '-' + i]; t = t.concat(d.t); c = c.concat(d.c); at = d.at ? Date.parse(d.at) / 1000 : at; i++; }
+      if (t.length) RAW[id] = { t: t, c: c, at: at };
+    }); });
+    function raw(k, tf) {
+      if (k === 'U') { var a = RAW['T_' + tf], b = RAW['C_' + tf]; if (!a || !b) return null; var al = align(a, b); return { t: al.t, c: al.a.map(function (v, i) { return v + al.b[i]; }), at: Math.min(a.at || Infinity, b.at || Infinity) }; }
+      return RAW[k + '_' + tf] || null;
+    }
+    var S = {};
+    ['U', 'B'].forEach(function (k) { Object.keys(TF).forEach(function (tf) { S[k + '_' + tf] = closedOnly(TF[tf].from ? derive(raw(k, TF[tf].from), TF[tf].sec) : raw(k, tf), tf); }); });
+    return S;
+  }
+  /* Walk forward through the closed candles. A swing at p is known from candle p + w. State at each candle uses only
+     swings known by then: the last two swing highs and lows and whether RSI has since closed past the latest one. */
+  function structure(s, tf) {
+    var w = SW[tf], r = rsi(s.c), n = r.length, H = [], L = [], states = new Array(n).fill(null);
+    var up = -1, dn = -1, from = -1;
+    function reset(i) { from = Math.max(H.length ? H[H.length - 1] : -1, L.length ? L[L.length - 1] : -1); up = dn = -1; for (var j = from + 1; j <= i; j++) mark(j); }
+    function mark(j) { if (up < 0 && H.length && r[j] > r[H[H.length - 1]]) up = j; if (dn < 0 && L.length && r[j] < r[L[L.length - 1]]) dn = j; }
+    for (var i = 0; i < n; i++) {
+      var p = i - w, added = false;
+      if (p - w >= 0 && r[p - w] != null) {
+        var mx = -Infinity, mn = Infinity, lmx = -Infinity, lmn = Infinity;
+        for (var j = p - w; j <= p + w; j++) { if (j !== p) { mx = Math.max(mx, r[j]); mn = Math.min(mn, r[j]); } if (j < p) { lmx = Math.max(lmx, r[j]); lmn = Math.min(lmn, r[j]); } }
+        if (r[p] >= mx && r[p] > lmx) { H.push(p); added = true; }
+        if (r[p] <= mn && r[p] < lmn) { L.push(p); added = true; }
+      }
+      if (r[i] == null) continue;
+      if (added) reset(i); else mark(i);
+      if (H.length < 2 || L.length < 2) continue;
+      var h2 = H[H.length - 1], h1 = H[H.length - 2], l2 = L[L.length - 1], l1 = L[L.length - 2];
+      var hl = r[h2] > r[h1] ? 'HH' : 'LH', ll = r[l2] > r[l1] ? 'HL' : 'LL', d, cls, brk = null;
+      if (up >= 0 && (dn < 0 || up > dn)) { d = ll === 'HL' ? 'Up' : 'Turning up'; cls = 1; brk = { side: 'above', lvl: h2, at: up }; }
+      else if (dn >= 0) { d = hl === 'LH' ? 'Down' : 'Turning down'; cls = -1; brk = { side: 'below', lvl: l2, at: dn }; }
+      else if (hl === 'HH' && ll === 'HL') { d = 'Up'; cls = 1; }
+      else if (hl === 'LH' && ll === 'LL') { d = 'Down'; cls = -1; }
+      else { d = 'Mixed'; cls = 0; }
+      states[i] = { d: d, cls: cls, h: [h1, h2], l: [l1, l2], hl: hl, ll: ll, brk: brk };
+    }
+    // when the current direction began (first candle of the current cls run)
+    var since = n - 1; while (since > 0 && states[since - 1] && states[n - 1] && states[since - 1].cls === states[n - 1].cls) since--;
+    return { s: s, r: r, H: H, L: L, states: states, now: states[n - 1], since: since, tf: tf };
+  }
+  /* Past record: candles where the direction changed to up (or down); BTC's move H1 and H2 candles later, against
+     the same move from any candle. For USDT.D a turn up is read as BTC down. */
+  function record(a, btc, k) {
+    var bm = new Map(); btc.t.forEach(function (t, i) { bm.set(t, i); });
+    var cls = a.now ? a.now.cls : 0; if (!cls) return null;
+    var want = k === 'U' ? -cls : cls; // BTC direction this reading points to
+    var ev = [], base = [], prev = null;
+    for (var i = 0; i < a.states.length; i++) {
+      var stt = a.states[i]; if (!stt) { prev = null; continue; }
+      var bi = bm.get(a.s.t[i]);
+      if (bi != null && bi + H2 < btc.c.length) {
+        var m2 = btc.c[bi + H2] / btc.c[bi] - 1, m1 = btc.c[bi + H1] / btc.c[bi] - 1;
+        base.push(m2);
+        if (prev !== null && stt.cls === cls && prev !== cls) ev.push({ m1: m1, m2: m2 });
+      }
+      prev = stt.cls;
+    }
+    var share = function (arr, f) { return arr.length ? arr.filter(function (x) { return Math.sign(f(x)) === want; }).length / arr.length : null; };
+    var med = function (arr) { if (!arr.length) return null; var b = arr.slice().sort(function (x, y) { return x - y; }); var m = Math.floor(b.length / 2); return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+    return { n: ev.length, p1: share(ev, function (x) { return x.m1; }), p2: share(ev, function (x) { return x.m2; }), base: share(base, function (x) { return x; }), med: med(ev.map(function (x) { return x.m2; })), want: want };
+  }
+  var pc = function (x) { return Math.round(x * 100) + '%'; };
+  var sp = function (x) { return (x >= 0 ? '+' : '') + (x * 100).toFixed(1) + '%'; };
+  function badge(d, sm) { var c = /up/i.test(d) ? 'up' : /down/i.test(d) ? 'dn' : 'wk'; var ar = { 'Up': '▲', 'Turning up': '↗', 'Down': '▼', 'Turning down': '↘' }[d] || '◆'; return '<span class="mom-b ' + c + (sm ? ' sm' : '') + '">' + ar + ' ' + d + '</span>'; }
+  function chart(a) {
+    var r = a.r, n = r.length - 1, N = Math.min(40, n), s = n - N + 1, W = 320, Hh = 92, pad = 8;
+    var x = function (i) { return pad + (i - s) * (W - 2 * pad) / (N - 1); }, y = function (v) { return Hh - 6 - (v / 100) * (Hh - 16); };
+    var pts = []; for (var i = s; i <= n; i++) if (r[i] != null) pts.push(x(i).toFixed(1) + ',' + y(r[i]).toFixed(1));
+    var o = ['<svg viewBox="0 0 ' + W + ' ' + Hh + '" width="100%" style="display:block;max-width:100%" role="img" aria-label="RSI(7) with swing highs and lows">',
+      '<line x1="' + pad + '" x2="' + (W - pad) + '" y1="' + y(70).toFixed(1) + '" y2="' + y(70).toFixed(1) + '" stroke="var(--warn)" stroke-dasharray="3 3"/>',
+      '<line x1="' + pad + '" x2="' + (W - pad) + '" y1="' + y(30).toFixed(1) + '" y2="' + y(30).toFixed(1) + '" stroke="var(--acc)" stroke-dasharray="3 3"/>'];
+    var b = a.now && a.now.brk;
+    if (b && b.lvl >= s) o.push('<line x1="' + x(b.lvl).toFixed(1) + '" x2="' + (W - pad) + '" y1="' + y(r[b.lvl]).toFixed(1) + '" y2="' + y(r[b.lvl]).toFixed(1) + '" stroke="var(--muted)"/>');
+    o.push('<polyline points="' + pts.join(' ') + '" fill="none" stroke="var(--ink)" stroke-width="1.6"/>');
+    [[a.H, 'H'], [a.L, 'L']].forEach(function (z) {
+      z[0].forEach(function (p, k) {
+        if (p < s || k === 0) return; var q = z[0][k - 1];
+        var lab = z[1] === 'H' ? (r[p] > r[q] ? 'HH' : 'LH') : (r[p] > r[q] ? 'HL' : 'LL'), col = /HH|HL/.test(lab) ? 'var(--up)' : 'var(--dn)';
+        o.push('<circle cx="' + x(p).toFixed(1) + '" cy="' + y(r[p]).toFixed(1) + '" r="2.6" fill="' + col + '"/><text x="' + x(p).toFixed(1) + '" y="' + (y(r[p]) + (z[1] === 'H' ? -6 : 12)).toFixed(1) + '" font-size="9" text-anchor="middle" fill="' + col + '" font-family="var(--mono)" font-weight="600">' + lab + '</text>');
+      });
+    });
+    o.push('<circle cx="' + x(n).toFixed(1) + '" cy="' + y(r[n]).toFixed(1) + '" r="3.2" fill="var(--ink)"/></svg>');
+    return o.join('');
+  }
+  var fs = function (t, tf) { var d = new Date(t * 1000); return tf === '4h' || tf === '8h' ? d.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: '2-digit' }); };
+  function rows(a) {
+    var r = a.r, t = a.s.t, z = a.now, tf = a.tf, fd = fs, chip = function (l) { return '<b class="' + (/HH|HL/.test(l) ? 'u' : 'd') + '">' + l + '</b>'; };
+    return '<div class="mom-r"><span>Swing highs</span><span class="mom-v">' + r[z.h[0]].toFixed(1) + ' <i>' + esc(fd(t[z.h[0]], tf)) + '</i> → ' + r[z.h[1]].toFixed(1) + ' <i>' + esc(fd(t[z.h[1]], tf)) + '</i></span>' + chip(z.hl) + '</div>' +
+      '<div class="mom-r"><span>Swing lows</span><span class="mom-v">' + r[z.l[0]].toFixed(1) + ' <i>' + esc(fd(t[z.l[0]], tf)) + '</i> → ' + r[z.l[1]].toFixed(1) + ' <i>' + esc(fd(t[z.l[1]], tf)) + '</i></span>' + chip(z.ll) + '</div>';
+  }
+  function nowLine(a) {
+    var r = a.r, t = a.s.t, z = a.now, n = r.length - 1, tf = a.tf;
+    var head = 'Now <b>' + r[n].toFixed(1) + '</b>';
+    if (z.brk) return head + ': closed ' + z.brk.side + ' the last swing ' + (z.brk.side === 'above' ? 'high' : 'low') + ' (' + r[z.brk.lvl].toFixed(1) + ') on the ' + esc(fd(t[z.brk.at], tf)) + ' candle.';
+    return head + ': inside the last swing range (' + r[z.l[1]].toFixed(1) + ' – ' + r[z.h[1]].toFixed(1) + ').';
+  }
+  function recLine(a, rec, k) {
+    if (!rec) return '<p class="mom-rec">No direction to test while the structure is mixed.</p>';
+    var T = TF[a.tf].short, dirWord = rec.want > 0 ? 'higher' : 'lower', turn = a.now.cls > 0 ? 'up' : 'down';
+    if (rec.n < 10) return '<p class="mom-rec">Past record: only ' + rec.n + ' past turns ' + turn + ' on the ' + T + ', too few for odds.</p>';
+    return '<p class="mom-rec">Past record (' + rec.n + ' turns ' + turn + (k === 'U' ? ' in ' + esc(NAME.U) : '') + '): BTC was ' + dirWord + ' ' + H1 + ' candles later <b>' + pc(rec.p1) + '</b> and ' + H2 + ' candles later <b>' + pc(rec.p2) + '</b> of the time (any candle: ' + pc(rec.base) + '); median BTC move after ' + H2 + ' candles ' + sp(rec.med) + '. <b>' + (rec.p2 - rec.base >= 0.05 ? 'Better than usual.' : rec.p2 - rec.base <= -0.05 ? 'Worse than usual: BTC more often went the other way.' : 'About the same as any candle: no edge on its own.') + '</b></p>';
+  }
+  function box(S, tf) {
+    var u = S['U_' + tf], b = S['B_' + tf]; if (!u || !b) return '';
+    var A = structure(u, tf), B = structure(b, tf);
+    if (!A.now) return '<section class="mom"><div class="mom-h"><span class="mom-cap">Momentum structure · RSI(7)</span></div><p class="mom-rec">Lacks confirmation: fewer than two swing highs and lows in the closed candles.</p></section>';
+    var since = A.now.brk && A.now.brk.at === A.since ? '' : ' Direction ' + (A.since < A.r.length - 1 ? 'since the ' + esc(fd(A.s.t[A.since], tf)) + ' candle' : 'from the latest candle') + '.';
+    var html = '<section class="mom" data-mom="' + tf + '"><div class="mom-h"><span class="mom-cap">Momentum structure · RSI(7)</span>' + badge(A.now.d) + '</div>' +
+      chart(A) + rows(A) + '<p>' + nowLine(A) + since + '</p>' + recLine(A, record(A, b, 'U'), 'U');
+    if (B.now) html += '<div class="mom-btc"><div class="mom-h"><span class="mom-cap">BTCUSD</span>' + badge(B.now.d, true) + '</div>' + rows(B) + '<p>' + nowLine(B) + '</p>' + recLine(B, record(B, b, 'B'), 'B') + '</div>';
+    html += '<details><summary>How to read this</summary><p style="margin:6px 0 0">A swing high (low) is an RSI(7) close higher (lower) than the ' + SW[tf] + ' closes on each side, closed candles only, so the latest swing is known ' + SW[tf] + ' candles after it. Higher highs + higher lows = momentum up; lower highs + lower lows = down. RSI closing past the last swing high (low) after the opposite structure = turning. For ' + esc(NAME.U) + ', momentum up means money moving into stablecoins (risk-off, pressure on BTC). The past record counts every earlier turn on this timeframe, using only swings known at the time. Statistics from past behaviour, not financial advice.</p></details></section>';
+    return html;
+  }
+  var LBL = {}; Object.keys(TF).forEach(function (tf) { LBL[TF[tf].label] = tf; });
+  var CACHE = {};
+  function place(S) {
+    document.querySelectorAll('article.card').forEach(function (card) {
+      if (card.querySelector('.mom')) return;
+      var h = card.querySelector('.card-head h3'); if (!h) return;
+      var m = /^(.+?) · RSI\(7\)/.exec(h.textContent.trim()); var tf = m && LBL[m[1]]; if (!tf) return;
+      var html = CACHE[tf] != null ? CACHE[tf] : (CACHE[tf] = (function () { try { return box(S, tf); } catch (e) { console.warn('momentum', tf, e); return ''; } })());
+      if (!html) return;
+      var anchor = card.querySelector(':scope > .divline') || card.querySelector(':scope > .card-head');
+      anchor.insertAdjacentHTML('afterend', html);
+    });
+  }
+  fetch(usdt ? 'snapshot_usdt.json' : 'snapshot.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (!j) return; var S = load(j.docs);
+    place(S);
+    new MutationObserver(function () { place(S); }).observe(document.body, { childList: true, subtree: true });
+  }).catch(function (e) { console.warn('momentum', e); });
+})();

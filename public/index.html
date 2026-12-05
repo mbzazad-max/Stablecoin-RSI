@@ -204,6 +204,7 @@ details summary{cursor:pointer;color:var(--acc);font-weight:500}
 
     <div class="tabs" role="tablist" id="tabs">
       <button role="tab" type="button" data-v="U" aria-selected="true">USDT.D + USDC.D</button>
+      <button role="tab" type="button" data-v="B" aria-selected="false">BTCUSDT</button>
     </div>
     <div id="views" style="display:grid;gap:12px">
       <p class="lede" id="lede"></p>
@@ -246,10 +247,10 @@ details summary{cursor:pointer;color:var(--acc);font-weight:500}
     '1w': { sec: 604800, label: 'Weekly', short: '1W', iv: '1W', count: 520 },
   };
   const SYM = { T: 'CRYPTOCAP:USDT.D', C: 'CRYPTOCAP:USDC.D', B: 'COINBASE:BTCUSD' };
-  const NAME = { U: 'USDT.D + USDC.D', B: 'BTCUSD' };
+  const NAME = { U: 'USDT.D + USDC.D', B: 'BTCUSDT' };
   // Only USDT.D + USDC.D is shown (tab, RSI grid, divergence, forecast log). BTCUSD is loaded as context only:
   // its level and behaviour appear on the USDT.D + USDC.D cards (value rows, BTC chips, past-swing table).
-  const SHOW = ['U'];
+  const SHOW = ['U', 'B'];
   const KEYS = ['U', 'B'];
   // CORE = tickers that set the shared weekly forecast and the conflict check: only USDT.D + USDC.D now.
   const CORE = ['U'];
@@ -1046,6 +1047,7 @@ details summary{cursor:pointer;color:var(--acc);font-weight:500}
     $('grid').innerHTML = `<thead><tr><th>Ticker</th>${Object.values(TF).map((t) => `<th>${t.short}</th>`).join('')}</tr></thead><tbody>${rows}</tbody>`;
   }
   const LEDE = {
+    B: '<b>BTCUSDT</b> RSI(7) sets the swings on these cards; every RSI on the card is BTC’s own unless it says otherwise. USDT.D + USDC.D is shown for context. Dates and levels come only from past swings; where there are too few, the card says so. Price history before 13 Nov 2026 is Coinbase BTCUSD, Binance BTCUSDT after.',
     U: '<b>USDT.D + USDC.D</b> RSI(7) sets the swings on these cards; every RSI on the card is this one unless it says BTC. BTCUSD is shown for context only. Dates and levels come only from past swings; where there are too few, the card says so. Dominance RSI at 70 has tended to line up with BTC lows, and at 30 with BTC highs.',
   };
   function draw() {

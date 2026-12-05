@@ -219,7 +219,7 @@
     '1w': { sec: 604800, short: '1W', label: 'Weekly' } };
   var SW = { '4h': 2, '8h': 2, '1d': 2, '3d': 2, '1w': 3 }; // closes on each side of a swing
   var H1 = 3, H2 = 6; // past-record horizons, in candles of the card's timeframe
-  var NAME = { U: usdt ? 'USDT.D' : 'USDT.D + USDC.D', B: 'BTCUSD' };
+  var NAME = { U: usdt ? 'USDT.D' : 'USDT.D + USDC.D', B: 'BTCUSDT' };
   var P = 7;
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
   var fd = function (t, tf) { var d = new Date(t * 1000); return tf === '4h' || tf === '8h' ? d.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }); };
@@ -353,25 +353,29 @@
     if (rec.n < 10) return '<p class="mom-rec">Past record: only ' + rec.n + ' past turns ' + turn + ' on the ' + T + ', too few for odds.</p>';
     return '<p class="mom-rec">Past record (' + rec.n + ' turns ' + turn + (k === 'U' ? ' in ' + esc(NAME.U) : '') + '): BTC was ' + dirWord + ' ' + H1 + ' candles later <b>' + pc(rec.p1) + '</b> and ' + H2 + ' candles later <b>' + pc(rec.p2) + '</b> of the time (any candle: ' + pc(rec.base) + '); median BTC move after ' + H2 + ' candles ' + sp(rec.med) + '. <b>' + (rec.p2 - rec.base >= 0.05 ? 'Better than usual.' : rec.p2 - rec.base <= -0.05 ? 'Worse than usual: BTC more often went the other way.' : 'About the same as any candle: no edge on its own.') + '</b></p>';
   }
-  function box(S, tf) {
+  function box(S, tf, v) {
     var u = S['U_' + tf], b = S['B_' + tf]; if (!u || !b) return '';
-    var A = structure(u, tf), B = structure(b, tf);
-    if (!A.now) return '<section class="mom"><div class="mom-h"><span class="mom-cap">Momentum structure · RSI(7)</span></div><p class="mom-rec">Lacks confirmation: fewer than two swing highs and lows in the closed candles.</p></section>';
-    var since = A.now.brk && A.now.brk.at === A.since ? '' : ' Direction ' + (A.since < A.r.length - 1 ? 'since the ' + esc(fd(A.s.t[A.since], tf)) + ' candle' : 'from the latest candle') + '.';
-    var html = '<section class="mom" data-mom="' + tf + '"><div class="mom-h"><span class="mom-cap">Momentum structure · RSI(7)</span>' + badge(A.now.d) + '</div>' +
-      chart(A) + rows(A) + '<p>' + nowLine(A) + since + '</p>' + recLine(A, record(A, b, 'U'), 'U');
-    if (B.now) html += '<div class="mom-btc"><div class="mom-h"><span class="mom-cap">BTCUSD</span>' + badge(B.now.d, true) + '</div>' + rows(B) + '<p>' + nowLine(B) + '</p>' + recLine(B, record(B, b, 'B'), 'B') + '</div>';
-    html += '<details><summary>How to read this</summary><p style="margin:6px 0 0">A swing high (low) is an RSI(7) close higher (lower) than the ' + SW[tf] + ' closes on each side, closed candles only, so the latest swing is known ' + SW[tf] + ' candles after it. Higher highs + higher lows = momentum up; lower highs + lower lows = down. RSI closing past the last swing high (low) after the opposite structure = turning. For ' + esc(NAME.U) + ', momentum up means money moving into stablecoins (risk-off, pressure on BTC). The past record counts every earlier turn on this timeframe, using only swings known at the time. Statistics from past behaviour, not financial advice.</p></details></section>';
+    var U = structure(u, tf), Bt = structure(b, tf);
+    var main = v === 'B' ? Bt : U, ctx = v === 'B' ? U : Bt, mk = v === 'B' ? 'B' : 'U', ck = v === 'B' ? 'U' : 'B';
+    if (!main.now) return '<section class="mom" data-view="' + mk + '"><div class="mom-h"><span class="mom-cap">Momentum structure · RSI(7)</span></div><p class="mom-rec">Lacks confirmation: fewer than two swing highs and lows in the closed candles.</p></section>';
+    var since = main.now.brk && main.now.brk.at === main.since ? '' : ' Direction ' + (main.since < main.r.length - 1 ? 'since the ' + esc(fd(main.s.t[main.since], tf)) + ' candle' : 'from the latest candle') + '.';
+    var html = '<section class="mom" data-mom="' + tf + '" data-view="' + mk + '"><div class="mom-h"><span class="mom-cap">Momentum structure · RSI(7)' + (mk === 'B' ? ' · ' + esc(NAME.B) : '') + '</span>' + badge(main.now.d) + '</div>' +
+      chart(main) + rows(main) + '<p>' + nowLine(main) + since + '</p>' + recLine(main, record(main, b, mk), mk);
+    if (ctx.now) html += '<div class="mom-btc"><div class="mom-h"><span class="mom-cap">' + esc(NAME[ck]) + '</span>' + badge(ctx.now.d, true) + '</div>' + rows(ctx) + '<p>' + nowLine(ctx) + '</p>' + recLine(ctx, record(ctx, b, ck), ck) + '</div>';
+    html += '<details><summary>How to read this</summary><p style="margin:6px 0 0">A swing high (low) is an RSI(7) close higher (lower) than the ' + SW[tf] + ' closes on each side, closed candles only, so the latest swing is known ' + SW[tf] + ' candles after it. Higher highs + higher lows = momentum up; lower highs + lower lows = down. RSI closing past the last swing high (low) after the opposite structure = turning. For ' + esc(NAME.U) + ', momentum up means money moving into stablecoins (risk-off, pressure on BTC); for BTC, momentum up is simply BTC strength. The past record counts every earlier turn on this timeframe, using only swings known at the time, and checks BTC 3 and 6 candles later. Statistics from past behaviour, not financial advice.</p></details></section>';
     return html;
   }
   var LBL = {}; Object.keys(TF).forEach(function (tf) { LBL[TF[tf].label] = tf; });
   var CACHE = {};
+  function curView() { var b = document.querySelector('#tabs button[aria-selected="true"]'); return b && b.dataset.v === 'B' ? 'B' : 'U'; }
   function place(S) {
+    var v = curView();
     document.querySelectorAll('article.card').forEach(function (card) {
-      if (card.querySelector('.mom')) return;
+      var old = card.querySelector('.mom'); if (old && old.dataset.view === v) return; if (old) old.remove();
       var h = card.querySelector('.card-head h3'); if (!h) return;
       var m = /^(.+?) · RSI\(7\)/.exec(h.textContent.trim()); var tf = m && LBL[m[1]]; if (!tf) return;
-      var html = CACHE[tf] != null ? CACHE[tf] : (CACHE[tf] = (function () { try { return box(S, tf); } catch (e) { console.warn('momentum', tf, e); return ''; } })());
+      var key = v + '_' + tf;
+      var html = CACHE[key] != null ? CACHE[key] : (CACHE[key] = (function () { try { return box(S, tf, v); } catch (e) { console.warn('momentum', tf, e); return ''; } })());
       if (!html) return;
       var anchor = card.querySelector(':scope > .divline') || card.querySelector(':scope > .card-head');
       anchor.insertAdjacentHTML('afterend', html);
